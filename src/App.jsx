@@ -1,5 +1,35 @@
 import React, { useEffect, useState, useRef } from 'react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { SiLeetcode } from 'react-icons/si';
+import Scene from './three/Scene';
+import IntroReveal from './three/IntroReveal';
+import LeetCodeCard, {
+  LeetCodeMiniStats,
+  useLeetCodeStats,
+} from './components/LeetCodeCard';
+import TechStack from './components/TechStack';
 import './App.css';
+
+gsap.registerPlugin(ScrollTrigger);
+
+class SceneErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(error, info) {
+    // eslint-disable-next-line no-console
+    console.warn('3D scene failed to render, continuing without it:', error, info);
+  }
+  render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
+}
 
 const App = () => {
   const [activeSection, setActiveSection] = useState('home');
@@ -8,26 +38,23 @@ const App = () => {
   const [typedText, setTypedText] = useState('');
   const [isTypingComplete, setIsTypingComplete] = useState(false);
   const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 });
-  const [particles, setParticles] = useState([]);
+  const [showIntro, setShowIntro] = useState(true);
   const fullText = 'MERN Stack Developer | IoT Enthusiast | AI Explorer';
   const [textIndex, setTextIndex] = useState(0);
+  const leetCodeStats = useLeetCodeStats('Gowsik_977');
 
-  // Particle background effect
+  // Scroll progress (0 -> 1) shared with the Three.js scene via a ref,
+  // so the 3D camera/scene updates every frame without React re-rendering.
+  const progressRef = useRef(0);
+
+  // Safety net: if the intro animation ever fails to call onComplete (canvas
+  // issue, slow device, etc.), force it closed so the page is never stuck
+  // permanently behind the overlay.
   useEffect(() => {
-    const particleCount = 50;
-    const newParticles = [];
-    for (let i = 0; i < particleCount; i++) {
-      newParticles.push({
-        x: Math.random() * 100,
-        y: Math.random() * 100,
-        size: Math.random() * 3 + 1,
-        speedX: (Math.random() - 0.5) * 0.3,
-        speedY: (Math.random() - 0.5) * 0.3,
-        opacity: Math.random() * 0.5 + 0.2,
-      });
-    }
-    setParticles(newParticles);
-  }, []);
+    if (!showIntro) return;
+    const fallback = setTimeout(() => setShowIntro(false), 6000);
+    return () => clearTimeout(fallback);
+  }, [showIntro]);
 
   // Mouse tracking for parallax
   useEffect(() => {
@@ -41,8 +68,9 @@ const App = () => {
     return () => window.removeEventListener('mousemove', handleMouseMove);
   }, []);
 
-  // Typing effect with loop
+  // Typing effect with loop — only starts once the intro reveal has finished
   useEffect(() => {
+    if (showIntro) return;
     if (textIndex < fullText.length) {
       const timeout = setTimeout(() => {
         setTypedText(prev => prev + fullText[textIndex]);
@@ -59,7 +87,7 @@ const App = () => {
       }, 3000);
       return () => clearTimeout(resetTimeout);
     }
-  }, [textIndex, fullText]);
+  }, [textIndex, fullText, showIntro]);
 
   // Scroll effects
   useEffect(() => {
@@ -84,6 +112,32 @@ const App = () => {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
+  // GSAP ScrollTrigger drives the shared progress ref (0 at top of page, 1 at bottom).
+  // This is what the persistent Three.js <Scene> reads every frame for its camera path.
+  // Created only after the intro finishes and scroll is unlocked, so ScrollTrigger
+  // measures the real, settled page height instead of the locked/zero-height intro state.
+  useEffect(() => {
+    if (showIntro) return;
+
+    let trigger;
+    const id = requestAnimationFrame(() => {
+      trigger = ScrollTrigger.create({
+        trigger: document.body,
+        start: 'top top',
+        end: 'bottom bottom',
+        onUpdate: (self) => {
+          progressRef.current = self.progress;
+        },
+      });
+      ScrollTrigger.refresh();
+    });
+
+    return () => {
+      cancelAnimationFrame(id);
+      if (trigger) trigger.kill();
+    };
+  }, [showIntro]);
+
   // Intersection Observer for animations
   useEffect(() => {
     const observer = new IntersectionObserver((entries) => {
@@ -99,7 +153,12 @@ const App = () => {
     });
 
     return () => observer.disconnect();
-  }, []);
+  }, [showIntro]);
+
+  // Lock page scroll while the intro plays
+  useEffect(() => {
+    document.body.style.overflow = showIntro ? 'hidden' : '';
+  }, [showIntro]);
 
   const scrollToSection = (sectionId) => {
     const element = document.getElementById(sectionId);
@@ -110,28 +169,21 @@ const App = () => {
     }
   };
 
+
   return (
-    <div className="portfolio-wrapper">
-      {/* Particle Background */}
-      <div className="particles-container">
-        {particles.map((particle, index) => (
-          <div
-            key={index}
-            className="particle"
-            style={{
-              left: `${particle.x}%`,
-              top: `${particle.y}%`,
-              width: `${particle.size}px`,
-              height: `${particle.size}px`,
-              opacity: particle.opacity,
-              animation: `float-particle ${10 + Math.random() * 20}s infinite alternate`,
-              animationDelay: `${Math.random() * 5}s`,
-            }}
-          />
-        ))}
+    <>
+      {showIntro && <IntroReveal onComplete={() => setShowIntro(false)} />}
+
+      {/* Persistent Three.js scene: particle field + morphing centerpiece + scroll camera */}
+      <div className="three-canvas-host">
+        <SceneErrorBoundary>
+          <Scene progressRef={progressRef} />
+        </SceneErrorBoundary>
       </div>
 
-      {/* Navigation */}
+      <div className="portfolio-wrapper">
+
+        {/* Navigation */}
       <nav className={`navbar ${isScrolled ? 'navbar-scrolled' : ''}`}>
         <div className="nav-container">
           <div className="nav-logo" onClick={() => scrollToSection('home')}>
@@ -206,8 +258,8 @@ const App = () => {
               <a href="https://linkedin.com/in/gowsik" target="_blank" rel="noopener noreferrer" className="social-link">
                 <i className="fab fa-linkedin-in"></i>
               </a>
-              <a href="https://leetcode.com/u/Gowsik_977/" target="_blank" rel="noopener noreferrer" className="social-link">
-                <i className="fas fa-code"></i>
+              <a href="https://leetcode.com/u/Gowsik_977/" target="_blank" rel="noopener noreferrer" className="social-link" aria-label="LeetCode">
+                <SiLeetcode />
               </a>
               <a href="#" className="social-link">
                 <i className="fab fa-twitter"></i>
@@ -352,11 +404,12 @@ const App = () => {
               </div>
 
               <div className="edu-card">
-                <div className="edu-icon">
-                  <i className="fab fa-leetcode"></i>
+                <div className="edu-icon lc-edu-icon">
+                  <SiLeetcode />
                 </div>
                 <div className="edu-content">
                   <h4>LeetCode Profile</h4>
+                  <LeetCodeMiniStats stats={leetCodeStats} />
                   <a href="https://leetcode.com/u/Gowsik_977/" target="_blank" rel="noopener noreferrer" className="edu-link">
                     <i className="fas fa-external-link-alt"></i> View Profile
                   </a>
@@ -367,88 +420,16 @@ const App = () => {
         </div>
       </section>
 
-      {/* Skills Section */}
+      {/* Tech Stack Section */}
       <section id="skills" className="section skills-section">
         <div className="section-container">
           <div className="section-header animate-on-scroll">
             <span className="section-number">02</span>
-            <h2 className="section-title">Technical Skills</h2>
+            <h2 className="section-title">Tech Stack</h2>
             <div className="section-line"></div>
           </div>
 
-          <div className="skills-grid">
-            <div className="skill-category animate-on-scroll">
-              <div className="skill-category-header">
-                <i className="fas fa-code"></i>
-                <h3>Programming Languages</h3>
-              </div>
-              <div className="skill-items">
-                {['Java', 'C', 'Python'].map((skill, index) => (
-                  <div key={skill} className="skill-item">
-                    <span>{skill}</span>
-                    <div className="skill-bar">
-                      <div className="skill-progress" style={{ 
-                        width: `${skill === 'Java' ? 85 : skill === 'Python' ? 80 : 75}%`,
-                        animationDelay: `${index * 0.2}s`
-                      }}></div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="skill-category animate-on-scroll">
-              <div className="skill-category-header">
-                <i className="fas fa-laptop"></i>
-                <h3>Frontend</h3>
-              </div>
-              <div className="skill-items">
-                {['React.js', 'React Native', 'HTML/CSS'].map((skill, index) => (
-                  <div key={skill} className="skill-item">
-                    <span>{skill}</span>
-                    <div className="skill-bar">
-                      <div className="skill-progress" style={{ 
-                        width: `${skill === 'React.js' ? 80 : skill === 'React Native' ? 75 : 90}%`,
-                        animationDelay: `${index * 0.2}s`
-                      }}></div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="skill-category animate-on-scroll">
-              <div className="skill-category-header">
-                <i className="fas fa-server"></i>
-                <h3>Backend & Database</h3>
-              </div>
-              <div className="skill-items">
-                {['Node.js', 'Express', 'FastAPI', 'MongoDB', 'PostgreSQL'].map((skill, index) => (
-                  <div key={skill} className="skill-item">
-                    <span>{skill}</span>
-                    <div className="skill-bar">
-                      <div className="skill-progress" style={{ 
-                        width: `${skill === 'Node.js' ? 75 : skill === 'MongoDB' ? 70 : 65}%`,
-                        animationDelay: `${index * 0.1}s`
-                      }}></div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="skill-category animate-on-scroll">
-              <div className="skill-category-header">
-                <i className="fas fa-tools"></i>
-                <h3>Tools & Others</h3>
-              </div>
-              <div className="skill-tags">
-                {['Git', 'VS Code', 'Vercel', 'Render', 'Three.js', 'Docker', 'AWS'].map((skill) => (
-                  <span key={skill} className="skill-tag">{skill}</span>
-                ))}
-              </div>
-            </div>
-          </div>
+          <TechStack />
         </div>
       </section>
 
@@ -529,9 +510,11 @@ const App = () => {
         <div className="section-container">
           <div className="section-header animate-on-scroll">
             <span className="section-number">04</span>
-            <h2 className="section-title">Achievements</h2>
+            <h2 className="section-title">Achievements & Live Ratings</h2>
             <div className="section-line"></div>
           </div>
+
+          <LeetCodeCard stats={leetCodeStats} />
 
           <div className="achievements-grid">
             <div className="achievement-card animate-on-scroll">
@@ -588,19 +571,6 @@ const App = () => {
                 <span className="achievement-date">GCE Salem · Mar 2026</span>
               </div>
             </div>
-
-            <div className="achievement-card animate-on-scroll">
-              <div className="achievement-icon">
-                <i className="fab fa-leetcode"></i>
-              </div>
-              <div className="achievement-content">
-                <h3>LeetCode</h3>
-                <p>Active Problem Solver</p>
-                <a href="https://leetcode.com/u/Gowsik_977/" target="_blank" rel="noopener noreferrer" className="achievement-link">
-                  <i className="fas fa-external-link-alt"></i> View Profile
-                </a>
-              </div>
-            </div>
           </div>
         </div>
       </section>
@@ -655,7 +625,7 @@ const App = () => {
 
                 <div className="contact-item">
                   <div className="contact-icon">
-                    <i className="fab fa-leetcode"></i>
+                    <SiLeetcode />
                   </div>
                   <div>
                     <h4>LeetCode</h4>
@@ -685,8 +655,8 @@ const App = () => {
                 <a href="https://linkedin.com/in/gowsik" target="_blank" rel="noopener noreferrer" className="social-link">
                   <i className="fab fa-linkedin-in"></i>
                 </a>
-                <a href="https://leetcode.com/u/Gowsik_977/" target="_blank" rel="noopener noreferrer" className="social-link">
-                  <i className="fas fa-code"></i>
+                <a href="https://leetcode.com/u/Gowsik_977/" target="_blank" rel="noopener noreferrer" className="social-link" aria-label="LeetCode">
+                  <SiLeetcode />
                 </a>
                 <a href="#" className="social-link">
                   <i className="fab fa-twitter"></i>
@@ -748,6 +718,7 @@ const App = () => {
         </div>
       </footer>
     </div>
+    </>
   );
 };
 
